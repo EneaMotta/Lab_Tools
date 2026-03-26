@@ -1,0 +1,42 @@
+[
+  {
+    "id": "primer-database",
+    "category": "planning",
+    "name": "Primer Database",
+    "desc": "Add, edit, and remove primer pairs. Stores stock and working concentrations for use by the plate planner and other scripts.",
+    "icon": "📁",
+    "file": "qPCR_scripts/primer_database.py"
+  },
+  {
+    "id": "primer-designer",
+    "category": "planning",
+    "name": "Primer Designer",
+    "desc": "Enter a target gene and species to auto-generate primer pairs with Tm, GC%, secondary-structure, and specificity checks.",
+    "icon": "🧬",
+    "file": "qPCR_scripts/primer_designer.py"
+  },
+  {
+    "id": "qpcr-planner-384",
+    "category": "planning",
+    "name": "384-Well Plate Planner",
+    "desc": "Design multi-plate 384-well experiments. Paint genes and conditions, calculate master-mix volumes, and export labelled plate images.",
+    "icon": "🧫",
+    "file": "qPCR_scripts/qpcr_planner_384.py"
+  },
+  {
+    "id": "qpcr-analyzer",
+    "category": "processing",
+    "name": "qPCR Downstream Analysis",
+    "desc": "Load a planner project and LightCycler CSVs to normalise Cp values, filter replicates, compute ΔCp / copy numbers, and visualise results.",
+    "icon": "📊",
+    "file": "qPCR_scripts/qpcr_analyzer.py"
+  },
+  {
+    "id": "culture-plate-planner",
+    "category": "other",
+    "name": "Culture Plate Planner",
+    "desc": "Plan cell culture seeding experiments. Design plate layouts, assign cell types, treatments, and harvest times. Supports 6, 12, 24, and 96-well plates with multi-plate projects.",
+    "icon": "🥒",
+    "file": "qPCR_scripts/culture_plate_planner.py"
+  }
+]
