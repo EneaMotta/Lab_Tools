@@ -583,7 +583,7 @@ class CulturePlantPlanner:
 
         # ── Header ──────────────────────────────────────────────────────────
         self.header = Header(root, subtitle="Cell Culture Planning — Plan seeding experiments",
-                             badge="PLANNING", badge_color=Theme.ACCENT)
+                             on_back=root.destroy)
         self.header.pack(fill="x", side="top")
 
         # ── Status bar ──────────────────────────────────────────────────────
