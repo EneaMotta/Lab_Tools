@@ -482,8 +482,8 @@ class PlannerProject:
             writer = csv.writer(f)
             writer.writerow([
                 "Gene", "Occupied Wells", "Reactions (+margin)",
-                "SybrGreen (µL)", "Fwd Primer (µL)", "Rev Primer (µL)",
-                "Water (µL)", "Total MM (µL)", "Notes",
+                "SybrGreen (uL)", "Fwd Primer (uL)", "Rev Primer (uL)",
+                "Water (uL)", "Total MM (uL)", "Notes",
             ])
             for r in rows:
                 writer.writerow([
