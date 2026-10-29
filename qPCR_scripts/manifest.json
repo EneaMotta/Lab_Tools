@@ -27,7 +27,7 @@
     "id": "qpcr-analyzer",
     "category": "processing",
     "name": "qPCR Downstream Analysis",
-    "desc": "Load a planner project and LightCycler CSVs to normalise Cp values, filter replicates, compute ΔCp / copy numbers, and visualise results.",
+    "desc": "Load a planner project and raw LightCycler exports (.txt/.csv) to normalise Cp values, filter replicates, compute ΔCp / copy numbers, and visualise results.",
     "icon": "📊",
     "file": "qPCR_scripts/qpcr_analyzer.py"
   },

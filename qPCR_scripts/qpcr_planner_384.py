@@ -118,8 +118,7 @@ def _well_appearance(well_data, project):
     cond = well_data.get("condition", "")
     if gene:
         color = project.color_for_gene(gene)
-        label = (gene + "\n" + cond) if cond else gene
-        return color, "#ffffff", label
+        return color, "#ffffff", cond
     if cond:
         return "#1e3a5a", "#c8dff0", cond
     return EMPTY_COLOR, "#888888", ""
@@ -130,15 +129,30 @@ def _well_appearance(well_data, project):
 # =============================================================================
 
 class PlateCanvas(tk.Frame):
-    """Scrollable 384-well canvas with rubber-band drag-to-select."""
+    """Scrollable 384-well canvas with rubber-band drag-to-select.
 
-    _GRID_W = PAD + LABEL_W + len(COLS) * WELL_W + PAD
-    _GRID_H = PAD + LABEL_H + len(ROWS) * WELL_H + PAD
+    The well grid auto-scales to use the available canvas area, so the plate
+    grows when the master-mix panel is collapsed and shrinks to fit when the
+    window is narrow. A minimum/maximum zoom keeps the labels readable.
+    """
+
+    _MIN_SCALE = 0.55
+    _MAX_SCALE = 2.00
 
     def __init__(self, parent, app, **kw):
         super().__init__(parent, bg=Theme.BG, **kw)
         self._app      = app
         self._plate_id = None
+
+        # geometry state (updated by _on_configure)
+        self._scale   = 1.0
+        self._well_w  = WELL_W
+        self._well_h  = WELL_H
+        self._label_w = LABEL_W
+        self._label_h = LABEL_H
+        self._off_x   = PAD
+        self._off_y   = PAD
+        self._geom_sig = None
 
         hbar = ttk.Scrollbar(self, orient="horizontal")
         vbar = ttk.Scrollbar(self, orient="vertical")
@@ -148,13 +162,14 @@ class PlateCanvas(tk.Frame):
         self._cv = tk.Canvas(
             self, bg="#18243a",
             highlightthickness=1, highlightbackground=Theme.BORDER,
-            scrollregion=(0, 0, self._GRID_W, self._GRID_H),
+            scrollregion=(0, 0, self._content_w(), self._content_h()),
             xscrollcommand=hbar.set, yscrollcommand=vbar.set,
         )
         self._cv.pack(side="left", fill="both", expand=True)
         hbar.config(command=self._cv.xview)
         vbar.config(command=self._cv.yview)
 
+        self._cv.bind("<Configure>",   self._on_configure)
         self._cv.bind("<MouseWheel>", self._on_wheel)
         self._cv.bind("<Button-4>",   self._on_wheel)
         self._cv.bind("<Button-5>",   self._on_wheel)
@@ -177,19 +192,79 @@ class PlateCanvas(tk.Frame):
         self._text_ids = {}
         self._draw_labels()
 
-    @staticmethod
-    def _well_bbox(row, col):
+    # ── responsive geometry ───────────────────────────────────────────────────
+
+    def _content_w(self):
+        return self._label_w + len(COLS) * self._well_w + 2 * PAD
+
+    def _content_h(self):
+        return self._label_h + len(ROWS) * self._well_h + 2 * PAD
+
+    def _well_font(self):
+        size = max(5, min(11, round(5 * min(self._scale, 2.0))))
+        return ("Consolas", size)
+
+    def _on_configure(self, event):
+        """Recompute the zoom so the grid fills the available canvas area."""
+        w = max(event.width, 1)
+        h = max(event.height, 1)
+        avail_w = w - 2 * PAD - LABEL_W
+        avail_h = h - 2 * PAD - LABEL_H
+        if avail_w <= 0 or avail_h <= 0:
+            return
+        scale = min(avail_w / (len(COLS) * WELL_W),
+                    avail_h / (len(ROWS) * WELL_H))
+        scale = max(self._MIN_SCALE, min(self._MAX_SCALE, scale))
+
+        well_w  = max(8, int(round(WELL_W * scale)))
+        well_h  = max(8, int(round(WELL_H * scale)))
+        label_s = min(scale, 1.25)          # keep axis labels from growing too big
+        label_w = max(12, int(round(LABEL_W * label_s)))
+        label_h = max(12, int(round(LABEL_H * label_s)))
+
+        grid_w = label_w + len(COLS) * well_w
+        grid_h = label_h + len(ROWS) * well_h
+        off_x  = max(PAD, (w - grid_w) // 2)
+        off_y  = max(PAD, (h - grid_h) // 2)
+
+        sig = (well_w, well_h, label_w, label_h, off_x, off_y)
+        if sig == self._geom_sig:
+            return
+        self._geom_sig = sig
+        self._scale   = scale
+        self._well_w  = well_w
+        self._well_h  = well_h
+        self._label_w = label_w
+        self._label_h = label_h
+        self._off_x   = off_x
+        self._off_y   = off_y
+
+        self._cv.config(scrollregion=(
+            0, 0,
+            max(w, self._content_w()),
+            max(h, self._content_h()),
+        ))
+        self._draw_labels()
+        # Items are re-created because their coordinates changed.
+        self._cv.delete("well")
+        self._rect_ids.clear()
+        self._text_ids.clear()
+        self.redraw()
+
+    def _well_bbox(self, row, col):
         r = ROWS.index(row)
         c = COLS.index(col)
-        x1 = PAD + LABEL_W + c * WELL_W
-        y1 = PAD + LABEL_H + r * WELL_H
-        return x1, y1, x1 + WELL_W - 1, y1 + WELL_H - 1
+        x1 = self._off_x + self._label_w + c * self._well_w
+        y1 = self._off_y + self._label_h + r * self._well_h
+        return x1, y1, x1 + self._well_w - 1, y1 + self._well_h - 1
 
     def _cv_to_well(self, cx, cy):
-        gx = cx - PAD - LABEL_W
-        gy = cy - PAD - LABEL_H
-        c  = gx // WELL_W
-        r  = gy // WELL_H
+        gx = cx - self._off_x - self._label_w
+        gy = cy - self._off_y - self._label_h
+        if gx < 0 or gy < 0:
+            return None
+        c = int(gx // self._well_w)
+        r = int(gy // self._well_h)
         if 0 <= r < len(ROWS) and 0 <= c < len(COLS):
             return ROWS[r] + COLS[c]
         return None
@@ -212,18 +287,21 @@ class PlateCanvas(tk.Frame):
 
     def _draw_labels(self):
         cv = self._cv
+        cv.delete("axis")
+        col_size = max(5, min(12, round(6 * min(self._scale, 1.6))))
+        row_size = max(6, min(13, round(7 * min(self._scale, 1.6))))
         for ci, col in enumerate(COLS):
-            x = PAD + LABEL_W + ci * WELL_W + WELL_W // 2
-            y = PAD + LABEL_H // 2
+            x = self._off_x + self._label_w + ci * self._well_w + self._well_w // 2
+            y = self._off_y + self._label_h // 2
             cv.create_text(x, y, text=str(int(col)),
-                            font=("Consolas", 6), fill=Theme.TEXT_DIM,
-                            anchor="center")
+                            font=("Consolas", col_size), fill=Theme.TEXT_DIM,
+                            anchor="center", tags="axis")
         for ri, row in enumerate(ROWS):
-            x = PAD + LABEL_W // 2
-            y = PAD + LABEL_H + ri * WELL_H + WELL_H // 2
+            x = self._off_x + self._label_w // 2
+            y = self._off_y + self._label_h + ri * self._well_h + self._well_h // 2
             cv.create_text(x, y, text=row,
-                            font=("Consolas", 7, "bold"), fill=Theme.TEXT_DIM,
-                            anchor="center")
+                            font=("Consolas", row_size, "bold"),
+                            fill=Theme.TEXT_DIM, anchor="center", tags="axis")
 
     def load_plate(self, plate_id):
         self._plate_id = plate_id
@@ -255,8 +333,8 @@ class PlateCanvas(tk.Frame):
                     outline=Theme.BORDER, width=1, tags="well")
                 tid = cv.create_text(
                     (x1 + x2) // 2, (y1 + y2) // 2,
-                    text=label, fill=fg, font=("Consolas", 5),
-                    width=WELL_W - 3, anchor="center", tags="well")
+                    text=label, fill=fg, font=self._well_font(),
+                    width=self._well_w - 4, anchor="center", tags="well")
                 self._rect_ids[well_id] = rid
                 self._text_ids[well_id] = tid
 
@@ -444,11 +522,12 @@ class MasterMixPanel(tk.Frame):
         ("Total uL",  7, "center"),
     ]
 
-    def __init__(self, parent, app, **kw):
+    def __init__(self, parent, app, on_collapse=None, **kw):
         super().__init__(parent, bg=Theme.PANEL,
                           highlightbackground=Theme.BORDER,
                           highlightthickness=1, **kw)
         self._app = app
+        self._on_collapse = on_collapse
 
         hdr = tk.Frame(self, bg=Theme.PANEL_ALT)
         hdr.pack(fill="x")
@@ -456,12 +535,19 @@ class MasterMixPanel(tk.Frame):
         tk.Label(hdr, text="MASTER MIX CALCULATOR",
                  font=Theme.mono(8, "bold"), fg=Theme.ACCENT2,
                  bg=Theme.PANEL_ALT, pady=6, padx=10).pack(side="left")
+        if on_collapse is not None:
+            tk.Button(hdr, text="»", command=on_collapse,
+                       font=Theme.mono(9, "bold"), fg=Theme.TEXT_DIM,
+                       bg=Theme.PANEL_ALT, activeforeground=Theme.BG,
+                       activebackground=Theme.ACCENT2, relief="flat", bd=0,
+                       cursor="hand2", padx=6, pady=2).pack(
+                           side="right", padx=(0, 6), pady=4)
         tk.Button(hdr, text="RECALC",
                    font=Theme.mono(7), fg=Theme.ACCENT2, bg=Theme.PANEL_ALT,
                    activeforeground=Theme.BG, activebackground=Theme.ACCENT2,
                    relief="flat", bd=1, highlightbackground=Theme.ACCENT2,
                    highlightthickness=1, cursor="hand2", padx=6, pady=2,
-                   command=self.refresh).pack(side="right", padx=8, pady=4)
+                   command=self.refresh).pack(side="right", padx=(0, 6), pady=4)
 
         style = ttk.Style()
         style.configure("MM.Treeview",
@@ -534,10 +620,10 @@ class PlateExporter:
 
         for ci, col in enumerate(COLS):
             draw.text((M + LW + ci * W + W // 2, M + LH // 2),
-                       str(int(col)), fill="#777777", font=f_sm, anchor="mm")
+                       str(int(col)), fill="black", font=f_sm, anchor="mm")
         for ri, row in enumerate(ROWS):
             draw.text((M + LW // 2, M + LH + ri * H + H // 2),
-                       row, fill="#444444", font=f_bd, anchor="mm")
+                       row, fill="black", font=f_bd, anchor="mm")
 
         used_genes = {}
         for ri, row in enumerate(ROWS):
@@ -547,44 +633,95 @@ class PlateExporter:
                 x1 = M + LW + ci * W; y1 = M + LH + ri * H
                 x2, y2 = x1 + W - 1, y1 + H - 1
                 if well_data and well_data.get("blank"):
-                    fill = BLANK_COLOR; lines = ["BLK"]; tc = "#333333"
+                    fill = BLANK_COLOR; lines = ["BLK"]; tc = "black"
                 elif well_data and well_data.get("gene"):
                     gene = well_data["gene"]
                     fill = project.color_for_gene(gene)
                     used_genes[gene] = fill
                     cond = well_data.get("condition", "")
-                    lines = [gene, cond] if cond else [gene]; tc = "white"
+                    lines = [cond] if cond else []; tc = "black"
                 elif well_data and well_data.get("condition"):
-                    fill = "#ddeef8"; lines = [well_data["condition"]]; tc = "#1a2a3a"
+                    fill = "#ddeef8"; lines = [well_data["condition"]]; tc = "black"
                 else:
-                    fill = "#f2f2f2"; lines = []; tc = "#aaaaaa"
+                    fill = "#f2f2f2"; lines = []; tc = "black"
                 draw.rectangle([x1, y1, x2, y2], fill=fill,
                                 outline="#cccccc", width=1)
                 if lines:
-                    lh_e = 12; total_h = len(lines) * lh_e
-                    sy = (y1 + y2) // 2 - total_h // 2 + lh_e // 2
+                    max_w = W - 6
+                    wrapped = []
                     for li, line in enumerate(lines):
-                        draw.text(((x1 + x2) // 2, sy + li * lh_e), line,
-                                   fill=tc, font=f_md if li == 0 else f_sm,
-                                   anchor="mm")
+                        font = f_md if li == 0 else f_sm
+                        wrapped += [(p, font)
+                                    for p in cls._wrap_text(draw, line,
+                                                            font, max_w)]
+                    lh_e = 11
+                    max_n = max(1, (H - 6) // lh_e)
+                    if len(wrapped) > max_n:
+                        wrapped = wrapped[:max_n]
+                        t, ft = wrapped[-1]
+                        wrapped[-1] = (t[:-1] + "…" if len(t) > 1 else "…", ft)
+                    total_h = len(wrapped) * lh_e
+                    sy = (y1 + y2) // 2 - total_h // 2 + lh_e // 2
+                    for li, (txt, ft) in enumerate(wrapped):
+                        draw.text(((x1 + x2) // 2, sy + li * lh_e), txt,
+                                   fill=tc, font=ft, anchor="mm")
 
         lx = M + LW + len(COLS) * W + 20; ly = M + LH
-        draw.text((lx, ly - 18), "LEGEND", fill="#222222",
+        draw.text((lx, ly - 18), "LEGEND", fill="black",
                    font=f_bd, anchor="lm")
         for gene, color in sorted(used_genes.items()):
             draw.rectangle([lx, ly, lx + 20, ly + 20],
                             fill=color, outline="#cccccc", width=1)
-            draw.text((lx + 28, ly + 10), gene, fill="#222222",
+            draw.text((lx + 28, ly + 10), gene, fill="black",
                        font=f_md, anchor="lm")
             ly += 28
         if any(w.get("blank") for w in plate["wells"].values()):
             draw.rectangle([lx, ly, lx + 20, ly + 20],
                             fill=BLANK_COLOR, outline="#cccccc", width=1)
-            draw.text((lx + 28, ly + 10), "BLANK", fill="#444444",
+            draw.text((lx + 28, ly + 10), "BLANK", fill="black",
                        font=f_md, anchor="lm")
-        draw.text((M, M // 2), plate["name"], fill="#111111",
+        draw.text((M, M // 2), plate["name"], fill="black",
                    font=f_bd, anchor="lm")
         img.save(out, dpi=(cls.DPI, cls.DPI))
+        return out
+
+    @staticmethod
+    def _wrap_text(draw, text, font, max_w):
+        """Greedy word wrap that also breaks over-long single words."""
+        text = " ".join(str(text).split())
+        if not text:
+            return []
+
+        def fits(s):
+            try:
+                return draw.textlength(s, font=font) <= max_w
+            except AttributeError:
+                return font.getsize(s)[0] <= max_w
+
+        if fits(text):
+            return [text]
+        out, cur = [], ""
+        for word in text.split():
+            trial = word if not cur else cur + " " + word
+            if fits(trial):
+                cur = trial
+                continue
+            if cur:
+                out.append(cur); cur = ""
+            if fits(word):
+                cur = word
+                continue
+            buf = ""
+            for ch in word:
+                if fits(buf + ch):
+                    buf += ch
+                else:
+                    if buf:
+                        out.append(buf)
+                    buf = ch
+            cur = buf
+        if cur:
+            out.append(cur)
         return out
 
     @staticmethod
@@ -695,6 +832,8 @@ class PlannerApp:
         root.bind_all("<Control-Z>", lambda e: self._undo())
         root.bind_all("<Control-s>", lambda e: self._on_save())
         root.bind_all("<Control-S>", lambda e: self._on_save())
+        root.bind_all("<Control-m>", lambda e: self._toggle_mm())
+        root.bind_all("<Control-M>", lambda e: self._toggle_mm())
 
         if self.project.plates:
             self._switch_plate(self.project.plates[0]["id"])
@@ -1091,9 +1230,50 @@ class PlannerApp:
         self._plate_canvas.pack(fill="both", expand=True)
 
     def _build_right(self, parent):
-        self._mm_panel = MasterMixPanel(parent, self, width=440)
-        self._mm_panel.pack(side="left", fill="y", padx=(6, 0))
+        holder = tk.Frame(parent, bg=Theme.BG)
+        holder.pack(side="right", fill="y")
+
+        self._mm_panel = MasterMixPanel(
+            holder, self, width=440, on_collapse=self._toggle_mm)
+        self._mm_panel.pack(side="left", fill="y")
         self._mm_panel.pack_propagate(False)
+        self._mm_open = True
+
+        # Slim always-visible rail: doubles as collapse / expand handle.
+        rail = tk.Frame(holder, bg=Theme.PANEL_ALT, width=26,
+                        highlightbackground=Theme.BORDER,
+                        highlightthickness=1, cursor="hand2")
+        rail.pack(side="left", fill="y")
+        rail.pack_propagate(False)
+        self._mm_rail = rail
+
+        cv = tk.Canvas(rail, bg=Theme.PANEL_ALT, highlightthickness=0,
+                       bd=0, width=24, cursor="hand2")
+        cv.pack(fill="both", expand=True)
+        self._mm_rail_cv = cv
+        self._mm_arrow_id = cv.create_text(
+            13, 18, text="»", font=Theme.mono(10, "bold"),
+            fill=Theme.ACCENT2, anchor="center")
+        self._mm_rail_lbl = cv.create_text(
+            13, 42, text="MASTER MIX", font=Theme.mono(7, "bold"),
+            fill=Theme.TEXT_DIM, angle=270, anchor="w")
+        for w in (rail, cv):
+            w.bind("<Button-1>", lambda _e: self._toggle_mm())
+
+    def _toggle_mm(self):
+        if self._mm_open:
+            self._mm_panel.pack_forget()
+            self._mm_open = False
+            self._mm_rail_cv.itemconfig(self._mm_arrow_id, text="«")
+            self._mm_rail_cv.itemconfig(self._mm_rail_lbl,
+                                         fill=Theme.ACCENT2)
+        else:
+            self._mm_panel.pack(side="left", fill="y",
+                                 before=self._mm_rail)
+            self._mm_open = True
+            self._mm_rail_cv.itemconfig(self._mm_arrow_id, text="»")
+            self._mm_rail_cv.itemconfig(self._mm_rail_lbl,
+                                         fill=Theme.TEXT_DIM)
 
     # ── plate switching + undo ────────────────────────────────────────────────
 

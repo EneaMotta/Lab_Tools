@@ -400,6 +400,7 @@ class PlannerProject:
             "rev_uL":      float,
             "water_uL":    float,  # 8 - sybr - fwd - rev per reaction × n_reactions
             "total_uL":    float,  # 8 µL × n_reactions (no sample)
+            "sample_uL":   float,  # 2 µL × n_reactions
             "note":        str,    # warning if primer not found in DB
         }
 
@@ -467,6 +468,7 @@ class PlannerProject:
                 "rev_uL":      rev_total,
                 "water_uL":    water_total,
                 "total_uL":    total_vol,
+                "sample_uL":   round(sample_uL * n_reactions, 2),
                 "note":        note,
             })
 
@@ -483,12 +485,12 @@ class PlannerProject:
             writer.writerow([
                 "Gene", "Occupied Wells", "Reactions (+margin)",
                 "SybrGreen (uL)", "Fwd Primer (uL)", "Rev Primer (uL)",
-                "Water (uL)", "Total MM (uL)", "Notes",
+                "Water (uL)", "Total MM (uL)", "Sample (uL)", "Notes",
             ])
             for r in rows:
                 writer.writerow([
                     r["gene"], r["total_wells"], r["n_reactions"],
                     r["sybr_uL"], r["fwd_uL"], r["rev_uL"],
-                    r["water_uL"], r["total_uL"], r["note"],
+                    r["water_uL"], r["total_uL"], r["sample_uL"], r["note"],
                 ])
         return fname
