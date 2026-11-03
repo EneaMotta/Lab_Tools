@@ -51,6 +51,18 @@ gap = None
 # Leave empty to use the automatic light-gray -> dark-gray ramp.
 color_overrides = {}
 
+# Pairwise statistical tests, drawn as brackets above the bars. Each entry:
+#   "xticks": (0, 1)   0-based xtick indices to compare
+#   "series": 1        0-based bar/legend index to compare (default 0)
+#   "level": 3.6       y-axis height at which the bracket is drawn
+#   "test": "welch"    "welch" (default), "student", or "mannwhitney"
+#   "label": None      optional text override, e.g. "**" or "p = 0.03"
+# Without a label the stars are chosen automatically:
+# *** p < 0.001, ** p < 0.01, * p < 0.05, ns otherwise.
+stat_tests = [
+    {"xticks": (0, 1), "series": 1, "level": 3.6, "test": "welch"},
+]
+
 
 # ---------------------------------------------------------------------------
 #  Error bars
@@ -81,19 +93,27 @@ dpi = 300
 # Horizontal-only grid lines behind the bars.
 grid = True
 
+# Spacing between y-axis ticks/grid lines, e.g. 0.5. None lets matplotlib
+# choose a spacing automatically.
+grid_spacing = None
+
+# Width of the horizontal grid lines, in points.
+grid_linewidth = 0.5
+
 # Open an interactive preview window after saving.
 show = True
 
-# Figure size in inches.
+# Figure height in inches. The width is computed automatically from the number
+# of xticks so the empty gap between groups stays constant.
 figsize = (3.5, 2.8)
 
 # Crop surrounding whitespace when saving. Set to False to keep the exact
-# figsize dimensions (useful when a journal requires an exact column width).
+# computed dimensions (useful when a journal requires an exact column width).
 tight_bbox = True
 
 # Rotate xtick labels if they are long (degrees).
 xtick_rotation = 0
 
-# Legend position. "best" lets matplotlib choose; use e.g. "upper right" to
-# keep the legend in the same place across a series of figures.
+# The legend is always placed outside the plot on the right. This controls its
+# vertical alignment: "upper ...", "lower ...", or centre for "best"/"center".
 legend_loc = "best"

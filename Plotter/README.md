@@ -5,8 +5,9 @@ Python input file.
 
 ## Requirements
 
-`matplotlib` and `numpy`. Both are already installed in this repository's
-`.venv`; on another machine use `pip install matplotlib numpy`.
+`matplotlib` and `numpy`. `scipy` is only needed for `stat_tests`. All three are
+already installed in this repository's `.venv`; on another machine use
+`pip install matplotlib numpy scipy`.
 
 ## Usage
 
@@ -48,17 +49,51 @@ then the only `.py` file in that folder. With no path and an empty
 | `range` | `(min, max)` to force the displayed y range, or `None` for auto. |
 | `gap` | `(a, b)` to cut the y axis between `a` and `b` (broken axis), or `None`. |
 | `color_overrides` | `{xtick_index: "#HEX"}`, 0-based, to replace individual fills. |
+| `stat_tests` | List of pairwise statistical brackets; see below. |
 | `error_type` | Compute error bars from replicates: `"sd"` (default), `"sem"`, or `"none"`. |
 | `error` | Optional explicit error values with one value per bar, or `None` to use the automatic replicate-based errors. |
 | `output_path` | Output basename; relative paths resolve next to the config file. |
 | `output_formats` | Any of `"png"`, `"pdf"`, `"svg"`. |
 | `dpi` | Raster resolution (PNG). Default `300`. |
 | `grid` | Show horizontal grid lines. |
+| `grid_spacing` | Spacing between y-axis major ticks/grid lines, e.g. `0.5`; `None` lets matplotlib choose. |
+| `grid_linewidth` | Width of the horizontal grid lines in points. Default `0.5`. |
 | `show` | Open the interactive preview after saving. |
-| `figsize` | Figure size in inches. |
-| `tight_bbox` | Crop surrounding whitespace (`True`) or keep exact `figsize` (`False`). |
+| `figsize` | Figure height in inches; the width is computed from the number of xticks so the inter-group gap stays constant. |
+| `tight_bbox` | Crop surrounding whitespace (`True`) or keep the exact computed dimensions (`False`). |
 | `xtick_rotation` | Rotate x tick labels (degrees) for long labels. |
-| `legend_loc` | Matplotlib legend location, e.g. `"best"`, `"upper right"`. |
+| `legend_loc` | Vertical alignment of the legend outside the plot on the right: `"upper ..."`, `"lower ..."`, or centre for `"best"`/`"center"`. |
+
+## Statistical annotations
+
+`stat_tests` is a list of dicts. Each dict compares one series between two
+xticks and draws a bracket at the requested height:
+
+```python
+stat_tests = [
+    {"xticks": (0, 1), "series": 1, "level": 3.6, "test": "welch"},
+    {"xticks": (1, 2), "series": 0, "level": 4.2, "test": "mannwhitney",
+     "label": "p = 0.03"},
+]
+```
+
+| Key | Meaning |
+| --- | --- |
+| `xticks` | Pair of 0-based xtick indices to compare, e.g. `(0, 1)`. |
+| `series` | 0-based bar/legend index to compare; defaults to `0`. |
+| `level` | y-axis value where the bracket is drawn. |
+| `test` | `"welch"` (default), `"student"`, or `"mannwhitney"`. |
+| `label` | Optional text override. `None` uses significance stars. |
+
+The p-value is computed from the replicate measurements of the two selected
+bars. Without a `label`, the bracket shows stars: `***` for p < 0.001, `**` for
+p < 0.01, `*` for p < 0.05, and `ns` otherwise. Set `label=""` to draw only the
+bracket. The `welch` and `student` tests need at least two replicates per bar.
+
+`level` must lie inside the displayed y range and outside any `gap`. When
+`range` is `None`, the axis is extended automatically to leave room above the
+highest bracket. With a broken axis, each bracket is drawn in the panel that
+contains its level.
 
 ## Visual rules
 
@@ -73,9 +108,12 @@ then the only `.py` file in that folder. With no path and an empty
   from the replicates according to `error_type`, unless explicit `error`
   values are supplied.
 - The legend shows a neutral light swatch for each pattern, since patterns
-  identify the series.
+  identify the series, and is placed outside the plot on the right.
+- Bar groups are narrower than before, with a fixed empty gap between xticks.
+  The figure width grows with the number of xticks instead of compressing the
+  bars; only the `figsize` height is used.
 - Top and right spines are removed; ticks point outward; grid lines are light
-  and horizontal only.
+  and horizontal only. Set `grid_spacing` to force a fixed y-tick interval.
 
 ## Notes on `gap`
 

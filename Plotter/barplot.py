@@ -29,6 +29,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import is_color_like, to_hex, to_rgb
 from matplotlib.patches import Patch
+from matplotlib.ticker import MultipleLocator
 
 
 # ---------------------------------------------------------------------------
@@ -49,7 +50,15 @@ GRAY_DARK = "#4D4D4D"           # darkest xtick fill
 GRAY_SINGLE = "#8C8C8C"         # used when there is only one xtick
 HATCH_PATTERNS = ("", "///", "...", "xxx", r"\\", "---", "+++", "ooo")
 
-BAR_WIDTH = 0.8                 # total group width, as a fraction of one xtick
+BAR_WIDTH = 0.6                 # total group width, as a fraction of one xtick
+XTICK_GAP = 0.2                 # empty gap between neighbouring bar groups (data units)
+XTICK_STEP = BAR_WIDTH + XTICK_GAP
+XTICK_SCALE = 1.0               # inches per data unit on the x axis
+LEFT_MARGIN = 0.9               # inches reserved for y ticks / y label
+TOP_MARGIN = 0.35               # inches reserved for the title
+BOTTOM_MARGIN = 0.5             # inches reserved for x ticks / x label
+ROTATED_BOTTOM_MARGIN = 0.72    # same, for rotated x tick labels
+LEGEND_PADDING = 0.10            # inches between axes and legend
 EDGE_COLOR = "black"
 EDGE_LINEWIDTH = 0.8
 HATCH_LINEWIDTH = 0.5
@@ -64,6 +73,7 @@ FONT_SANS = ["Arial", "Helvetica", "DejaVu Sans"]
 BASE_FONT_SIZE = 8
 LABEL_SIZE = 9
 TITLE_SIZE = 10
+STAT_TEXT_SIZE = 7
 
 OUTPUT_FORMATS = ("png", "pdf", "svg")
 
@@ -111,14 +121,26 @@ STYLE = {
 # ---------------------------------------------------------------------------
 
 @dataclass
+class StatTest:
+    xticks: tuple[int, int]
+    series: int
+    level: float
+    test: str
+    label: str | None
+
+
+@dataclass
 class PlotConfig:
     values: np.ndarray
+    replicates: list[list[np.ndarray]]
     xticks: list[str]
     legend_labels: list[str]
     title: str
     xaxis_label: str
     yaxis_label: str
     y_range: tuple[float, float] | None
+    axis_min: float
+    axis_max: float
     gap: tuple[float, float] | None
     errors: np.ndarray | None
     colors: list[str]
@@ -127,6 +149,9 @@ class PlotConfig:
     output_formats: tuple[str, ...]
     dpi: int
     grid: bool
+    grid_spacing: float | None
+    grid_linewidth: float
+    stat_tests: list[StatTest]
     show: bool
     figsize: tuple[float, float]
     xtick_rotation: float
@@ -223,7 +248,9 @@ def _auto_ylim(values: np.ndarray, errors: np.ndarray | None) -> tuple[float, fl
     return lo, hi
 
 
-def _parse_replicate_values(raw_values, error_type: str) -> tuple[np.ndarray, np.ndarray | None]:
+def _parse_replicate_values(
+    raw_values, error_type: str
+) -> tuple[np.ndarray, np.ndarray | None, list[list[np.ndarray]]]:
     """Turn per-xtick replicate lists into bar means and automatic errors."""
     if not isinstance(raw_values, (list, tuple, np.ndarray)) or len(raw_values) == 0:
         raise ValueError(
@@ -306,7 +333,11 @@ def _parse_replicate_values(raw_values, error_type: str) -> tuple[np.ndarray, np
                     )
 
     auto_errors = errors if error_type != "none" and has_replicates else None
-    return means, auto_errors
+    samples = [
+        [np.asarray(replicates, dtype=float) for replicates in row]
+        for row in rows
+    ]
+    return means, auto_errors, samples
 
 
 def _build_colors(n_xticks: int, overrides: dict[int, str]) -> list[str]:
@@ -360,6 +391,143 @@ def _resolve_color_overrides(module, n_xticks: int) -> dict[int, str]:
     return overrides
 
 
+def _as_index(value, name: str) -> int:
+    if isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{name} must be an integer, got {value!r}")
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if isinstance(value, str) and value.strip().lstrip("+-").isdigit():
+        return int(value)
+    raise ValueError(f"{name} must be an integer, got {value!r}")
+
+
+def _resolve_stat_tests(
+    module,
+    replicates: list[list[np.ndarray]],
+    n_xticks: int,
+    n_series: int,
+) -> list[StatTest]:
+    raw = getattr(module, "stat_tests", None)
+    if raw is None:
+        return []
+    if not isinstance(raw, (list, tuple)):
+        raise ValueError(
+            "'stat_tests' must be a list of dicts such as "
+            "[{'xticks': (0, 1), 'series': 1, 'level': 2.0}]"
+        )
+
+    supported = ("welch", "student", "mannwhitney")
+    allowed_keys = {"xticks", "series", "level", "test", "label"}
+    tests: list[StatTest] = []
+
+    for test_index, entry in enumerate(raw):
+        name = f"stat_tests[{test_index}]"
+        if not isinstance(entry, dict):
+            raise ValueError(f"{name} must be a dict, got {entry!r}")
+
+        unknown = set(entry) - allowed_keys
+        if unknown:
+            raise ValueError(
+                f"{name} has unknown key(s): {', '.join(sorted(unknown))}; "
+                f"allowed keys are {', '.join(sorted(allowed_keys))}"
+            )
+
+        if "xticks" not in entry:
+            raise ValueError(f"{name} is missing 'xticks', e.g. (0, 1)")
+        raw_pair = entry["xticks"]
+        if not isinstance(raw_pair, (list, tuple, np.ndarray)) or len(raw_pair) != 2:
+            raise ValueError(f"{name}['xticks'] must be a pair such as (0, 1)")
+        left_index = _as_index(raw_pair[0], f"{name}['xticks'][0]")
+        right_index = _as_index(raw_pair[1], f"{name}['xticks'][1]")
+        for tick_index in (left_index, right_index):
+            if not 0 <= tick_index < n_xticks:
+                raise ValueError(
+                    f"{name}['xticks'] index {tick_index} is outside the valid "
+                    f"range 0..{n_xticks - 1}"
+                )
+        if left_index == right_index:
+            raise ValueError(f"{name}['xticks'] must reference two different xticks")
+
+        series = _as_index(entry.get("series", 0), f"{name}['series']")
+        if not 0 <= series < n_series:
+            raise ValueError(
+                f"{name}['series'] index {series} is outside the valid range "
+                f"0..{n_series - 1}"
+            )
+
+        if "level" not in entry:
+            raise ValueError(f"{name} is missing 'level' (the bracket height)")
+        try:
+            level = float(entry["level"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{name}['level'] must be a number") from exc
+        if not np.isfinite(level):
+            raise ValueError(f"{name}['level'] must be a finite number")
+
+        test = str(entry.get("test", "welch")).strip().lower()
+        if test not in supported:
+            raise ValueError(
+                f"{name}['test'] must be one of {', '.join(supported)}; "
+                f"got {test!r}"
+            )
+
+        left_size = replicates[left_index][series].size
+        right_size = replicates[right_index][series].size
+        if test in ("welch", "student") and (left_size < 2 or right_size < 2):
+            raise ValueError(
+                f"{name} needs at least 2 replicates per bar for the {test!r} "
+                f"test; xtick {left_index} has {left_size} and xtick "
+                f"{right_index} has {right_size}"
+            )
+
+        label = entry.get("label")
+        if label is not None:
+            label = str(label)
+
+        tests.append(
+            StatTest(
+                xticks=(left_index, right_index),
+                series=series,
+                level=level,
+                test=test,
+                label=label,
+            )
+        )
+
+    return tests
+
+
+def _validate_stat_tests(
+    tests: list[StatTest],
+    axis_min: float,
+    axis_max: float,
+    gap: tuple[float, float] | None,
+) -> None:
+    for index, spec in enumerate(tests):
+        name = f"stat_tests[{index}]"
+        if not axis_min < spec.level < axis_max:
+            raise ValueError(
+                f"{name}['level'] = {spec.level:g} is outside the displayed "
+                f"y range ({axis_min:g}, {axis_max:g}); choose a level inside it"
+            )
+        if gap is not None and gap[0] <= spec.level <= gap[1]:
+            raise ValueError(
+                f"{name}['level'] = {spec.level:g} falls inside the gap "
+                f"({gap[0]:g}, {gap[1]:g}); move it above or below the gap"
+            )
+
+        panel_lo = axis_min if gap is None or spec.level < gap[0] else gap[1]
+        panel_hi = axis_max if gap is None or spec.level > gap[1] else gap[0]
+        panel_span = panel_hi - panel_lo
+        if panel_span > 0 and panel_hi - spec.level < 0.06 * panel_span:
+            warnings.warn(
+                f"{name}['level'] = {spec.level:g} is close to the top of its "
+                "axis panel; the bracket label may be clipped. Lower the level "
+                "or raise the axis range.",
+                stacklevel=2,
+            )
+
+
 def _resolve_output(module, config_dir: Path) -> tuple[Path, tuple[str, ...]]:
     raw_path = getattr(module, "output_path", "barplot")
     if raw_path is None or str(raw_path).strip() == "":
@@ -401,7 +569,7 @@ def _resolve_config(module, config_dir: Path) -> PlotConfig:
             f"got {error_type!r}"
         )
 
-    values, auto_errors = _parse_replicate_values(raw_values, error_type)
+    values, auto_errors, replicates = _parse_replicate_values(raw_values, error_type)
     n_xticks, n_series = values.shape
 
     xticks_raw = _as_sequence(getattr(module, "Xticks", None), "Xticks")
@@ -440,6 +608,8 @@ def _resolve_config(module, config_dir: Path) -> PlotConfig:
         if np.any(errors < 0):
             raise ValueError("'error' values must be non-negative")
 
+    stat_tests = _resolve_stat_tests(module, replicates, n_xticks, n_series)
+
     y_range_raw = getattr(module, "range", None)
     if y_range_raw is None:
         y_range_raw = getattr(module, "y_range", None)
@@ -451,6 +621,10 @@ def _resolve_config(module, config_dir: Path) -> PlotConfig:
     auto_min, auto_max = _auto_ylim(values, errors)
     if y_range is None:
         axis_min, axis_max = auto_min, auto_max
+        if stat_tests:
+            # Leave room above the highest bracket so its label is not clipped.
+            highest = max(spec.level for spec in stat_tests)
+            axis_max = max(axis_max, highest + 0.08 * (highest - axis_min))
     else:
         axis_min, axis_max = y_range
         data_min = float(values.min())
@@ -479,6 +653,31 @@ def _resolve_config(module, config_dir: Path) -> PlotConfig:
                 f"({gap_lo:g}, {gap_hi:g}) and will not be visible",
                 stacklevel=2,
             )
+
+    _validate_stat_tests(stat_tests, axis_min, axis_max, gap)
+
+    raw_grid_spacing = getattr(module, "grid_spacing", None)
+    if raw_grid_spacing is None:
+        grid_spacing = None
+    else:
+        try:
+            grid_spacing = float(raw_grid_spacing)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                "'grid_spacing' must be a positive number or None"
+            ) from exc
+        if not np.isfinite(grid_spacing) or grid_spacing <= 0:
+            raise ValueError("'grid_spacing' must be a positive number or None")
+
+    raw_grid_linewidth = getattr(module, "grid_linewidth", GRID_LINEWIDTH)
+    if isinstance(raw_grid_linewidth, (bool, np.bool_)):
+        raise ValueError("'grid_linewidth' must be a positive number")
+    try:
+        grid_linewidth = float(raw_grid_linewidth)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("'grid_linewidth' must be a positive number") from exc
+    if not np.isfinite(grid_linewidth) or grid_linewidth <= 0:
+        raise ValueError("'grid_linewidth' must be a positive number")
 
     overrides = _resolve_color_overrides(module, n_xticks)
     colors = _build_colors(n_xticks, overrides)
@@ -525,12 +724,15 @@ def _resolve_config(module, config_dir: Path) -> PlotConfig:
 
     return PlotConfig(
         values=values,
+        replicates=replicates,
         xticks=xticks,
         legend_labels=legend_labels,
         title=_text_attr(module, "Title"),
         xaxis_label=_text_attr(module, "xaxis_label"),
         yaxis_label=_text_attr(module, "yaxis_label"),
         y_range=y_range,
+        axis_min=axis_min,
+        axis_max=axis_max,
         gap=gap,
         errors=errors,
         colors=colors,
@@ -539,6 +741,9 @@ def _resolve_config(module, config_dir: Path) -> PlotConfig:
         output_formats=output_formats,
         dpi=dpi,
         grid=bool(getattr(module, "grid", True)),
+        grid_spacing=grid_spacing,
+        grid_linewidth=grid_linewidth,
+        stat_tests=stat_tests,
         show=bool(getattr(module, "show", True)),
         figsize=figsize,
         xtick_rotation=xtick_rotation,
@@ -551,7 +756,12 @@ def _resolve_config(module, config_dir: Path) -> PlotConfig:
 #  Drawing
 # ---------------------------------------------------------------------------
 
-def _style_axis(ax, grid: bool) -> None:
+def _style_axis(
+    ax,
+    grid: bool,
+    grid_spacing: float | None = None,
+    grid_linewidth: float = GRID_LINEWIDTH,
+) -> None:
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     for side in ("left", "bottom"):
@@ -567,12 +777,78 @@ def _style_axis(ax, grid: bool) -> None:
         width=0.8,
         colors="black",
     )
+    if grid_spacing is not None:
+        ax.yaxis.set_major_locator(MultipleLocator(grid_spacing))
     ax.set_axisbelow(True)
     if grid:
-        ax.yaxis.grid(True, color=GRID_COLOR, linewidth=GRID_LINEWIDTH)
+        ax.yaxis.grid(True, color=GRID_COLOR, linewidth=grid_linewidth)
         ax.xaxis.grid(False)
     else:
         ax.grid(False)
+
+
+def _bar_offset(series: int, n_series: int) -> float:
+    width = BAR_WIDTH / n_series
+    return (series - (n_series - 1) / 2.0) * width
+
+
+def _x_positions(n_xticks: int) -> np.ndarray:
+    return np.arange(n_xticks, dtype=float) * XTICK_STEP
+
+
+def _x_limits(n_xticks: int) -> tuple[float, float]:
+    half_step = XTICK_STEP / 2.0
+    return -half_step, (n_xticks - 1) * XTICK_STEP + half_step
+
+
+def _figure_geometry(n_xticks: int) -> tuple[float, float]:
+    axes_width = n_xticks * XTICK_STEP * XTICK_SCALE
+    return LEFT_MARGIN + axes_width + LEGEND_PADDING, axes_width
+
+
+def _bottom_margin(cfg: PlotConfig) -> float:
+    if not cfg.xtick_rotation:
+        return BOTTOM_MARGIN
+    longest = max((len(label) for label in cfg.xticks), default=0)
+    angle = np.deg2rad(abs(cfg.xtick_rotation))
+    label_height = longest * BASE_FONT_SIZE * 0.58 / 72.0 * np.sin(angle)
+    return max(ROTATED_BOTTOM_MARGIN, label_height + 0.12)
+
+
+def _apply_layout(fig, cfg: PlotConfig, width: float, axes_width: float) -> None:
+    height = fig.get_figheight()
+    bottom = _bottom_margin(cfg)
+    fig.subplots_adjust(
+        left=LEFT_MARGIN / width,
+        right=(LEFT_MARGIN + axes_width) / width,
+        bottom=bottom / height,
+        top=1.0 - TOP_MARGIN / height,
+    )
+
+
+def _legend_outside(cfg: PlotConfig) -> tuple[str, tuple[float, float]]:
+    if cfg.legend_loc.startswith("upper"):
+        return "upper left", (1.02, 1.0)
+    if cfg.legend_loc.startswith("lower"):
+        return "lower left", (1.02, 0.0)
+    return "center left", (1.02, 0.5)
+
+
+def _fit_legend(fig, legend, cfg: PlotConfig, axes_width: float) -> None:
+    if legend is None:
+        return
+
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    legend_width = legend.get_window_extent(renderer).width / fig.dpi
+    anchor_gap = 0.02 * axes_width
+    required = (
+        LEFT_MARGIN + axes_width + anchor_gap + legend_width + LEGEND_PADDING
+    )
+    current = fig.get_figwidth()
+    if required > current + 1e-6:
+        fig.set_size_inches(required, fig.get_figheight())
+        _apply_layout(fig, cfg, required, axes_width)
 
 
 def _draw_bars(
@@ -593,7 +869,7 @@ def _draw_bars(
     }
 
     for series in range(n_series):
-        offset = (series - (n_series - 1) / 2.0) * width
+        offset = _bar_offset(series, n_series)
         kwargs = {}
         if errors is not None:
             kwargs["yerr"] = errors[:, series]
@@ -610,6 +886,94 @@ def _draw_bars(
             zorder=3,
             **kwargs,
         )
+
+
+def _stat_test_pvalue(cfg: PlotConfig, spec: StatTest) -> float:
+    try:
+        from scipy import stats as scipy_stats
+    except ImportError as exc:
+        raise ValueError(
+            "'stat_tests' requires scipy; install it with: pip install scipy"
+        ) from exc
+
+    left = cfg.replicates[spec.xticks[0]][spec.series]
+    right = cfg.replicates[spec.xticks[1]][spec.series]
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        if spec.test == "welch":
+            result = scipy_stats.ttest_ind(left, right, equal_var=False)
+        elif spec.test == "student":
+            result = scipy_stats.ttest_ind(left, right, equal_var=True)
+        else:
+            result = scipy_stats.mannwhitneyu(left, right, alternative="two-sided")
+
+    p_value = float(result.pvalue)
+    if not np.isfinite(p_value):
+        raise ValueError(
+            f"could not compute a p-value for stat test on xticks "
+            f"{spec.xticks} (series {spec.series}); check the replicates or "
+            "use a different 'test'"
+        )
+    return p_value
+
+
+def _significance_label(p_value: float) -> str:
+    if p_value < 0.001:
+        return "***"
+    if p_value < 0.01:
+        return "**"
+    if p_value < 0.05:
+        return "*"
+    return "ns"
+
+
+def _draw_stat_tests(
+    ax,
+    cfg: PlotConfig,
+    x: np.ndarray,
+    y_lo: float,
+    y_hi: float,
+) -> None:
+    n_series = cfg.values.shape[1]
+    span = y_hi - y_lo
+    tick_depth = 0.03 * span if span > 0 else 0.0
+
+    for spec in cfg.stat_tests:
+        if not y_lo <= spec.level <= y_hi:
+            continue
+
+        offset = _bar_offset(spec.series, n_series)
+        x_left = x[spec.xticks[0]] + offset
+        x_right = x[spec.xticks[1]] + offset
+        xa, xb = sorted((x_left, x_right))
+
+        text = spec.label
+        if text is None:
+            text = _significance_label(_stat_test_pvalue(cfg, spec))
+
+        ax.plot(
+            [xa, xa, xb, xb],
+            [spec.level - tick_depth, spec.level, spec.level, spec.level - tick_depth],
+            color="black",
+            linewidth=0.8,
+            solid_capstyle="butt",
+            clip_on=False,
+            zorder=5,
+        )
+        if text:
+            ax.annotate(
+                text,
+                xy=((xa + xb) / 2.0, spec.level),
+                xytext=(0, 2),
+                textcoords="offset points",
+                ha="center",
+                va="bottom",
+                fontsize=STAT_TEXT_SIZE,
+                color="black",
+                clip_on=False,
+                zorder=6,
+            )
 
 
 def _legend_handles(cfg: PlotConfig) -> list[Patch]:
@@ -638,13 +1002,15 @@ def _apply_xticks(ax, x: np.ndarray, labels: list[str], rotation: float) -> None
         ax.set_xticklabels(labels)
 
 
-def _add_legend(ax, cfg: PlotConfig) -> None:
-    ax.legend(
+def _add_legend(ax, cfg: PlotConfig):
+    loc, anchor = _legend_outside(cfg)
+    return ax.legend(
         handles=_legend_handles(cfg),
-        loc=cfg.legend_loc,
+        loc=loc,
+        bbox_to_anchor=anchor,
         frameon=False,
         handlelength=1.6,
-        borderaxespad=0.6,
+        borderaxespad=0.0,
         labelspacing=0.4,
     )
 
@@ -663,18 +1029,17 @@ def _draw_break_marks(ax_top, ax_bottom, d: float = 0.015) -> None:
 
 def _render_single(cfg: PlotConfig):
     n_xticks = len(cfg.xticks)
-    x = np.arange(n_xticks)
+    x = _x_positions(n_xticks)
+    width, axes_width = _figure_geometry(n_xticks)
 
-    fig, ax = plt.subplots(figsize=cfg.figsize)
-    _style_axis(ax, cfg.grid)
+    fig, ax = plt.subplots(figsize=(width, cfg.figsize[1]))
+    _apply_layout(fig, cfg, width, axes_width)
+    _style_axis(ax, cfg.grid, cfg.grid_spacing, cfg.grid_linewidth)
     _draw_bars(ax, x, cfg.values, cfg.errors, cfg.colors, cfg.patterns)
 
-    if cfg.y_range is None:
-        axis_min, axis_max = _auto_ylim(cfg.values, cfg.errors)
-    else:
-        axis_min, axis_max = cfg.y_range
-    ax.set_xlim(-0.5, n_xticks - 0.5)
-    ax.set_ylim(axis_min, axis_max)
+    ax.set_xlim(*_x_limits(n_xticks))
+    ax.set_ylim(cfg.axis_min, cfg.axis_max)
+    _draw_stat_tests(ax, cfg, x, cfg.axis_min, cfg.axis_max)
 
     _apply_xticks(ax, x, cfg.xticks, cfg.xtick_rotation)
     if cfg.xaxis_label:
@@ -683,21 +1048,18 @@ def _render_single(cfg: PlotConfig):
         ax.set_ylabel(cfg.yaxis_label)
     if cfg.title:
         ax.set_title(cfg.title, pad=8)
-    _add_legend(ax, cfg)
 
-    fig.tight_layout(pad=0.5)
+    legend = _add_legend(ax, cfg)
+    _fit_legend(fig, legend, cfg, axes_width)
     return fig
 
 
 def _render_broken(cfg: PlotConfig):
     n_xticks = len(cfg.xticks)
-    x = np.arange(n_xticks)
+    x = _x_positions(n_xticks)
+    width, axes_width = _figure_geometry(n_xticks)
     gap_lo, gap_hi = cfg.gap
-
-    if cfg.y_range is None:
-        axis_min, axis_max = _auto_ylim(cfg.values, cfg.errors)
-    else:
-        axis_min, axis_max = cfg.y_range
+    axis_min, axis_max = cfg.axis_min, cfg.axis_max
 
     bottom_span = gap_lo - axis_min
     top_span = axis_max - gap_hi
@@ -712,42 +1074,42 @@ def _render_broken(cfg: PlotConfig):
         2,
         1,
         sharex=True,
-        figsize=cfg.figsize,
+        figsize=(width, cfg.figsize[1]),
         gridspec_kw={
             "height_ratios": [float(weights[0]), float(weights[1])],
             "hspace": 0.06,
         },
     )
-
-    bottom_margin = 0.18 if cfg.xtick_rotation == 0 else 0.24
-    fig.subplots_adjust(
-        left=0.17,
-        right=0.97,
-        bottom=bottom_margin,
-        top=0.88,
-        hspace=0.06,
-    )
+    _apply_layout(fig, cfg, width, axes_width)
 
     for ax in (ax_top, ax_bottom):
-        _style_axis(ax, cfg.grid)
+        _style_axis(ax, cfg.grid, cfg.grid_spacing, cfg.grid_linewidth)
         _draw_bars(ax, x, cfg.values, cfg.errors, cfg.colors, cfg.patterns)
 
     ax_top.set_ylim(gap_hi, axis_max)
     ax_bottom.set_ylim(axis_min, gap_lo)
+    _draw_stat_tests(ax_top, cfg, x, gap_hi, axis_max)
+    _draw_stat_tests(ax_bottom, cfg, x, axis_min, gap_lo)
 
     ax_top.spines["bottom"].set_visible(False)
     ax_bottom.spines["top"].set_visible(False)
     ax_top.tick_params(axis="x", which="both", bottom=False, labelbottom=False)
     ax_bottom.tick_params(axis="x", which="both", top=False, labeltop=False)
 
-    ax_bottom.set_xlim(-0.5, n_xticks - 0.5)
+    ax_bottom.set_xlim(*_x_limits(n_xticks))
     _apply_xticks(ax_bottom, x, cfg.xticks, cfg.xtick_rotation)
 
     if cfg.xaxis_label:
         ax_bottom.set_xlabel(cfg.xaxis_label)
+    if cfg.title:
+        ax_top.set_title(cfg.title, pad=8)
+
+    legend = _add_legend(ax_top, cfg)
+    _fit_legend(fig, legend, cfg, axes_width)
+
     if cfg.yaxis_label:
         y_center = (ax_top.get_position().y1 + ax_bottom.get_position().y0) / 2
-        label_x = min(0.16 / cfg.figsize[0], 0.08)
+        label_x = min(0.16 / fig.get_figwidth(), 0.08)
         fig.text(
             label_x,
             y_center,
@@ -757,10 +1119,7 @@ def _render_broken(cfg: PlotConfig):
             va="center",
             fontsize=LABEL_SIZE,
         )
-    if cfg.title:
-        ax_top.set_title(cfg.title, pad=8)
 
-    _add_legend(ax_top, cfg)
     _draw_break_marks(ax_top, ax_bottom)
     return fig
 
