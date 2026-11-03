@@ -30,6 +30,7 @@ import numpy as np
 from matplotlib.colors import is_color_like, to_hex, to_rgb
 from matplotlib.patches import Patch
 from matplotlib.ticker import MultipleLocator
+from matplotlib.transforms import Bbox
 
 
 # ---------------------------------------------------------------------------
@@ -50,8 +51,8 @@ GRAY_DARK = "#4D4D4D"           # darkest xtick fill
 GRAY_SINGLE = "#8C8C8C"         # used when there is only one xtick
 HATCH_PATTERNS = ("", "///", "...", "xxx", r"\\", "---", "+++", "ooo")
 
-BAR_WIDTH = 0.6                 # total group width, as a fraction of one xtick
-XTICK_GAP = 0.2                 # empty gap between neighbouring bar groups (data units)
+BAR_WIDTH = 0.3                # total group width (75% of the previous 0.6)
+XTICK_GAP = 0.15                 # empty gap between neighbouring bar groups (data units)
 XTICK_STEP = BAR_WIDTH + XTICK_GAP
 XTICK_SCALE = 1.0               # inches per data unit on the x axis
 LEFT_MARGIN = 0.9               # inches reserved for y ticks / y label
@@ -59,9 +60,13 @@ TOP_MARGIN = 0.35               # inches reserved for the title
 BOTTOM_MARGIN = 0.5             # inches reserved for x ticks / x label
 ROTATED_BOTTOM_MARGIN = 0.72    # same, for rotated x tick labels
 LEGEND_PADDING = 0.10            # inches between axes and legend
+YLABEL_PAD = 2.0                # points between y label and y tick labels
+SAVE_PAD = 0.02                 # inches around the tight-cropped figure
+YLABEL_LEFT_PAD = 0.04          # extra inches left of the y label
 EDGE_COLOR = "black"
-EDGE_LINEWIDTH = 0.8
-HATCH_LINEWIDTH = 0.5
+EDGE_LINEWIDTH = 1.0            # bar contours
+AXIS_LINEWIDTH = 1.0            # spines, ticks, error bars, and brackets
+HATCH_LINEWIDTH = 0.6
 
 GRID_COLOR = "#D0D0D0"
 GRID_LINEWIDTH = 0.5
@@ -70,8 +75,9 @@ FIGSIZE = (3.5, 2.8)            # inches
 DPI = 300
 
 FONT_SANS = ["Arial", "Helvetica", "DejaVu Sans"]
+FONT_WEIGHT = "semibold"
 BASE_FONT_SIZE = 8
-LABEL_SIZE = 9
+LABEL_SIZE = 8
 TITLE_SIZE = 10
 STAT_TEXT_SIZE = 7
 
@@ -94,18 +100,21 @@ LEGEND_LOCATIONS = (
 STYLE = {
     "font.family": "sans-serif",
     "font.sans-serif": FONT_SANS,
+    "font.weight": FONT_WEIGHT,
     "font.size": BASE_FONT_SIZE,
     "axes.labelsize": LABEL_SIZE,
+    "axes.labelweight": FONT_WEIGHT,
     "axes.titlesize": TITLE_SIZE,
+    "axes.titleweight": FONT_WEIGHT,
     "xtick.labelsize": BASE_FONT_SIZE,
     "ytick.labelsize": BASE_FONT_SIZE,
     "legend.fontsize": BASE_FONT_SIZE,
-    "axes.linewidth": 0.8,
+    "axes.linewidth": AXIS_LINEWIDTH,
     "axes.edgecolor": "black",
     "xtick.direction": "out",
     "ytick.direction": "out",
-    "xtick.major.width": 0.8,
-    "ytick.major.width": 0.8,
+    "xtick.major.width": AXIS_LINEWIDTH,
+    "ytick.major.width": AXIS_LINEWIDTH,
     "xtick.major.size": 3.5,
     "ytick.major.size": 3.5,
     "legend.frameon": False,
@@ -122,8 +131,8 @@ STYLE = {
 
 @dataclass
 class StatTest:
-    xticks: tuple[int, int]
-    series: int
+    xtick: tuple[int, int]
+    series: tuple[int, int]
     level: float
     test: str
     label: str | None
@@ -417,7 +426,7 @@ def _resolve_stat_tests(
         )
 
     supported = ("welch", "student", "mannwhitney")
-    allowed_keys = {"xticks", "series", "level", "test", "label"}
+    allowed_keys = {"xticks", "xtick", "series", "level", "test", "label"}
     tests: list[StatTest] = []
 
     for test_index, entry in enumerate(raw):
@@ -432,28 +441,77 @@ def _resolve_stat_tests(
                 f"allowed keys are {', '.join(sorted(allowed_keys))}"
             )
 
-        if "xticks" not in entry:
-            raise ValueError(f"{name} is missing 'xticks', e.g. (0, 1)")
-        raw_pair = entry["xticks"]
-        if not isinstance(raw_pair, (list, tuple, np.ndarray)) or len(raw_pair) != 2:
-            raise ValueError(f"{name}['xticks'] must be a pair such as (0, 1)")
-        left_index = _as_index(raw_pair[0], f"{name}['xticks'][0]")
-        right_index = _as_index(raw_pair[1], f"{name}['xticks'][1]")
-        for tick_index in (left_index, right_index):
+        has_xticks = "xticks" in entry
+        has_xtick = "xtick" in entry
+        if has_xticks and has_xtick:
+            raise ValueError(
+                f"{name} cannot use both 'xtick' and 'xticks'; use 'xticks' to "
+                "compare across two xticks or 'xtick' to compare two series "
+                "inside one xtick"
+            )
+        if not has_xticks and not has_xtick:
+            raise ValueError(
+                f"{name} is missing 'xticks' (e.g. (0, 1)) or 'xtick' (e.g. 0)"
+            )
+
+        if has_xtick:
+            # Compare two series inside the same xtick.
+            tick_index = _as_index(entry["xtick"], f"{name}['xtick']")
             if not 0 <= tick_index < n_xticks:
                 raise ValueError(
-                    f"{name}['xticks'] index {tick_index} is outside the valid "
+                    f"{name}['xtick'] index {tick_index} is outside the valid "
                     f"range 0..{n_xticks - 1}"
                 )
-        if left_index == right_index:
-            raise ValueError(f"{name}['xticks'] must reference two different xticks")
 
-        series = _as_index(entry.get("series", 0), f"{name}['series']")
-        if not 0 <= series < n_series:
-            raise ValueError(
-                f"{name}['series'] index {series} is outside the valid range "
-                f"0..{n_series - 1}"
-            )
+            raw_series = entry.get("series")
+            if not isinstance(raw_series, (list, tuple, np.ndarray)) or len(raw_series) != 2:
+                raise ValueError(
+                    f"{name}['series'] must be a pair such as (0, 1) when "
+                    "comparing two series inside one xtick"
+                )
+            left_series = _as_index(raw_series[0], f"{name}['series'][0]")
+            right_series = _as_index(raw_series[1], f"{name}['series'][1]")
+            for series_index in (left_series, right_series):
+                if not 0 <= series_index < n_series:
+                    raise ValueError(
+                        f"{name}['series'] index {series_index} is outside the "
+                        f"valid range 0..{n_series - 1}"
+                    )
+            if left_series == right_series:
+                raise ValueError(
+                    f"{name}['series'] must reference two different series"
+                )
+
+            xtick_pair = (tick_index, tick_index)
+            series_pair = (left_series, right_series)
+        else:
+            # Compare the same series across two xticks.
+            raw_pair = entry["xticks"]
+            if not isinstance(raw_pair, (list, tuple, np.ndarray)) or len(raw_pair) != 2:
+                raise ValueError(f"{name}['xticks'] must be a pair such as (0, 1)")
+            left_index = _as_index(raw_pair[0], f"{name}['xticks'][0]")
+            right_index = _as_index(raw_pair[1], f"{name}['xticks'][1]")
+            for tick_index in (left_index, right_index):
+                if not 0 <= tick_index < n_xticks:
+                    raise ValueError(
+                        f"{name}['xticks'] index {tick_index} is outside the valid "
+                        f"range 0..{n_xticks - 1}"
+                    )
+            if left_index == right_index:
+                raise ValueError(
+                    f"{name}['xticks'] must reference two different xticks; "
+                    "use 'xtick' to compare two series inside one xtick"
+                )
+
+            series = _as_index(entry.get("series", 0), f"{name}['series']")
+            if not 0 <= series < n_series:
+                raise ValueError(
+                    f"{name}['series'] index {series} is outside the valid range "
+                    f"0..{n_series - 1}"
+                )
+
+            xtick_pair = (left_index, right_index)
+            series_pair = (series, series)
 
         if "level" not in entry:
             raise ValueError(f"{name} is missing 'level' (the bracket height)")
@@ -471,13 +529,13 @@ def _resolve_stat_tests(
                 f"got {test!r}"
             )
 
-        left_size = replicates[left_index][series].size
-        right_size = replicates[right_index][series].size
+        left_size = replicates[xtick_pair[0]][series_pair[0]].size
+        right_size = replicates[xtick_pair[1]][series_pair[1]].size
         if test in ("welch", "student") and (left_size < 2 or right_size < 2):
             raise ValueError(
                 f"{name} needs at least 2 replicates per bar for the {test!r} "
-                f"test; xtick {left_index} has {left_size} and xtick "
-                f"{right_index} has {right_size}"
+                f"test; the first bar has {left_size} and the second has "
+                f"{right_size}"
             )
 
         label = entry.get("label")
@@ -486,8 +544,8 @@ def _resolve_stat_tests(
 
         tests.append(
             StatTest(
-                xticks=(left_index, right_index),
-                series=series,
+                xtick=xtick_pair,
+                series=series_pair,
                 level=level,
                 test=test,
                 label=label,
@@ -766,7 +824,7 @@ def _style_axis(
     ax.spines["right"].set_visible(False)
     for side in ("left", "bottom"):
         ax.spines[side].set_visible(True)
-        ax.spines[side].set_linewidth(0.8)
+        ax.spines[side].set_linewidth(AXIS_LINEWIDTH)
         ax.spines[side].set_color("black")
 
     ax.tick_params(
@@ -774,7 +832,7 @@ def _style_axis(
         which="major",
         direction="out",
         length=3.5,
-        width=0.8,
+        width=AXIS_LINEWIDTH,
         colors="black",
     )
     if grid_spacing is not None:
@@ -863,9 +921,9 @@ def _draw_bars(
     width = BAR_WIDTH / n_series
     error_kw = {
         "ecolor": "black",
-        "elinewidth": 0.8,
+        "elinewidth": AXIS_LINEWIDTH,
         "capsize": 2.5,
-        "capthick": 0.8,
+        "capthick": AXIS_LINEWIDTH,
     }
 
     for series in range(n_series):
@@ -896,8 +954,8 @@ def _stat_test_pvalue(cfg: PlotConfig, spec: StatTest) -> float:
             "'stat_tests' requires scipy; install it with: pip install scipy"
         ) from exc
 
-    left = cfg.replicates[spec.xticks[0]][spec.series]
-    right = cfg.replicates[spec.xticks[1]][spec.series]
+    left = cfg.replicates[spec.xtick[0]][spec.series[0]]
+    right = cfg.replicates[spec.xtick[1]][spec.series[1]]
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -911,9 +969,10 @@ def _stat_test_pvalue(cfg: PlotConfig, spec: StatTest) -> float:
     p_value = float(result.pvalue)
     if not np.isfinite(p_value):
         raise ValueError(
-            f"could not compute a p-value for stat test on xticks "
-            f"{spec.xticks} (series {spec.series}); check the replicates or "
-            "use a different 'test'"
+            "could not compute a p-value for stat test between "
+            f"(xtick {spec.xtick[0]}, series {spec.series[0]}) and "
+            f"(xtick {spec.xtick[1]}, series {spec.series[1]}); check the "
+            "replicates or use a different 'test'"
         )
     return p_value
 
@@ -943,9 +1002,10 @@ def _draw_stat_tests(
         if not y_lo <= spec.level <= y_hi:
             continue
 
-        offset = _bar_offset(spec.series, n_series)
-        x_left = x[spec.xticks[0]] + offset
-        x_right = x[spec.xticks[1]] + offset
+        offset_left = _bar_offset(spec.series[0], n_series)
+        offset_right = _bar_offset(spec.series[1], n_series)
+        x_left = x[spec.xtick[0]] + offset_left
+        x_right = x[spec.xtick[1]] + offset_right
         xa, xb = sorted((x_left, x_right))
 
         text = spec.label
@@ -956,7 +1016,7 @@ def _draw_stat_tests(
             [xa, xa, xb, xb],
             [spec.level - tick_depth, spec.level, spec.level, spec.level - tick_depth],
             color="black",
-            linewidth=0.8,
+            linewidth=AXIS_LINEWIDTH,
             solid_capstyle="butt",
             clip_on=False,
             zorder=5,
@@ -1019,12 +1079,43 @@ def _draw_break_marks(ax_top, ax_bottom, d: float = 0.015) -> None:
     kwargs = {
         "color": "black",
         "clip_on": False,
-        "linewidth": 0.8,
+        "linewidth": AXIS_LINEWIDTH,
         "solid_capstyle": "butt",
     }
     for ax, y_start, y_end in ((ax_top, -d, d), (ax_bottom, 1 - d, 1 + d)):
         ax.plot((-d, d), (y_start, y_end), transform=ax.transAxes, **kwargs)
         ax.plot((1 - d, 1 + d), (y_start, y_end), transform=ax.transAxes, **kwargs)
+
+
+def _add_broken_ylabel(fig, axes, cfg: PlotConfig) -> None:
+    """Place one y label next to the tick labels of a broken-axis plot."""
+    if not cfg.yaxis_label:
+        return
+
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    tick_boxes = [
+        label.get_window_extent(renderer)
+        for ax in axes
+        for label in ax.get_yticklabels()
+        if label.get_text().strip()
+    ]
+
+    y_center = (axes[0].get_position().y1 + axes[-1].get_position().y0) / 2.0
+    label = fig.text(
+        0.0,
+        y_center,
+        cfg.yaxis_label,
+        rotation=90,
+        ha="center",
+        va="center",
+        fontsize=LABEL_SIZE,
+    )
+
+    tick_left = min((box.x0 for box in tick_boxes), default=0.0) / fig.dpi
+    label_width = label.get_window_extent(renderer).width / fig.dpi
+    label_x = tick_left - YLABEL_PAD / 72.0 - label_width / 2.0
+    label.set_x(max(label_x / fig.get_figwidth(), 0.01))
 
 
 def _render_single(cfg: PlotConfig):
@@ -1045,7 +1136,7 @@ def _render_single(cfg: PlotConfig):
     if cfg.xaxis_label:
         ax.set_xlabel(cfg.xaxis_label)
     if cfg.yaxis_label:
-        ax.set_ylabel(cfg.yaxis_label)
+        ax.set_ylabel(cfg.yaxis_label, labelpad=YLABEL_PAD)
     if cfg.title:
         ax.set_title(cfg.title, pad=8)
 
@@ -1107,18 +1198,7 @@ def _render_broken(cfg: PlotConfig):
     legend = _add_legend(ax_top, cfg)
     _fit_legend(fig, legend, cfg, axes_width)
 
-    if cfg.yaxis_label:
-        y_center = (ax_top.get_position().y1 + ax_bottom.get_position().y0) / 2
-        label_x = min(0.16 / fig.get_figwidth(), 0.08)
-        fig.text(
-            label_x,
-            y_center,
-            cfg.yaxis_label,
-            rotation=90,
-            ha="center",
-            va="center",
-            fontsize=LABEL_SIZE,
-        )
+    _add_broken_ylabel(fig, (ax_top, ax_bottom), cfg)
 
     _draw_break_marks(ax_top, ax_bottom)
     return fig
@@ -1141,12 +1221,21 @@ def plot_from_config(config_path, show: bool | None = None) -> list[Path]:
         figure = _render_broken(cfg) if cfg.gap is not None else _render_single(cfg)
         cfg.output_base.parent.mkdir(parents=True, exist_ok=True)
 
+        save_kwargs = {"dpi": cfg.dpi, "facecolor": "white"}
+        if cfg.tight_bbox:
+            figure.canvas.draw()
+            bbox = figure.get_tightbbox(figure.canvas.get_renderer())
+            left_extra = YLABEL_LEFT_PAD if cfg.yaxis_label else 0.0
+            bbox = Bbox.from_extents(
+                bbox.x0 - SAVE_PAD - left_extra,
+                bbox.y0 - SAVE_PAD,
+                bbox.x1 + SAVE_PAD,
+                bbox.y1 + SAVE_PAD,
+            )
+            save_kwargs["bbox_inches"] = bbox
+
         for fmt in cfg.output_formats:
             target = cfg.output_base.parent / f"{cfg.output_base.name}.{fmt}"
-            save_kwargs = {"dpi": cfg.dpi, "facecolor": "white"}
-            if cfg.tight_bbox:
-                save_kwargs["bbox_inches"] = "tight"
-                save_kwargs["pad_inches"] = 0.02
             figure.savefig(target, **save_kwargs)
             written.append(target)
 

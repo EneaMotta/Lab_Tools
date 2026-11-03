@@ -52,13 +52,16 @@ gap = None
 color_overrides = {}
 
 # Pairwise statistical tests, drawn as brackets above the bars. Each entry:
-#   "xticks": (0, 1)   0-based xtick indices to compare
+#   "xticks": (0, 1)   0-based xtick indices to compare (same series)
 #   "series": 1        0-based bar/legend index to compare (default 0)
 #   "level": 3.6       y-axis height at which the bracket is drawn
 #   "test": "welch"    "welch" (default), "student", or "mannwhitney"
 #   "label": None      optional text override, e.g. "**" or "p = 0.03"
 # Without a label the stars are chosen automatically:
 # *** p < 0.001, ** p < 0.01, * p < 0.05, ns otherwise.
+#
+# To compare two bars inside the same xtick, use "xtick" with a series pair:
+#   {"xtick": 0, "series": (0, 1), "level": 1.2, "test": "welch"}
 stat_tests = [
     {"xticks": (0, 1), "series": 1, "level": 3.6, "test": "welch"},
 ]

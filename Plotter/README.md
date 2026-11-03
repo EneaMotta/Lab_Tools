@@ -66,29 +66,35 @@ then the only `.py` file in that folder. With no path and an empty
 
 ## Statistical annotations
 
-`stat_tests` is a list of dicts. Each dict compares one series between two
-xticks and draws a bracket at the requested height:
+`stat_tests` is a list of dicts. Each dict draws a bracket at the requested
+height and compares either the same series across two xticks, or two series
+inside one xtick:
 
 ```python
 stat_tests = [
+    # Same series (legend entry) in two different xticks.
     {"xticks": (0, 1), "series": 1, "level": 3.6, "test": "welch"},
     {"xticks": (1, 2), "series": 0, "level": 4.2, "test": "mannwhitney",
      "label": "p = 0.03"},
+    # Two different series inside the same xtick.
+    {"xtick": 0, "series": (0, 1), "level": 1.2, "test": "welch"},
 ]
 ```
 
 | Key | Meaning |
 | --- | --- |
-| `xticks` | Pair of 0-based xtick indices to compare, e.g. `(0, 1)`. |
-| `series` | 0-based bar/legend index to compare; defaults to `0`. |
+| `xticks` | Pair of 0-based xtick indices to compare, e.g. `(0, 1)`; uses one series. |
+| `xtick` | Single 0-based xtick index; use together with a `series` pair. |
+| `series` | With `xticks`: one 0-based bar/legend index (default `0`). With `xtick`: a pair such as `(0, 1)` naming the two bars to compare. |
 | `level` | y-axis value where the bracket is drawn. |
 | `test` | `"welch"` (default), `"student"`, or `"mannwhitney"`. |
 | `label` | Optional text override. `None` uses significance stars. |
 
-The p-value is computed from the replicate measurements of the two selected
-bars. Without a `label`, the bracket shows stars: `***` for p < 0.001, `**` for
-p < 0.01, `*` for p < 0.05, and `ns` otherwise. Set `label=""` to draw only the
-bracket. The `welch` and `student` tests need at least two replicates per bar.
+Do not combine `xtick` and `xticks` in the same dict. The p-value is computed
+from the replicate measurements of the two selected bars. Without a `label`,
+the bracket shows stars: `***` for p < 0.001, `**` for p < 0.01, `*` for
+p < 0.05, and `ns` otherwise. Set `label=""` to draw only the bracket. The
+`welch` and `student` tests need at least two replicates per bar.
 
 `level` must lie inside the displayed y range and outside any `gap`. When
 `range` is `None`, the axis is extended automatically to leave room above the
@@ -103,7 +109,11 @@ contains its level.
 - Bars in the same xtick are distinguished by hatch pattern, not colour:
   solid, diagonal stripes, dots, crosses, opposite stripes, dashes, plus signs,
   circles (then the cycle repeats).
-- All bars have a thin black contour; hatch lines are thin and black.
+- All bars have a black contour, and hatch lines are black. Axis spines, tick
+  marks, bar contours, error bars, and brackets use a slightly heavier 1 pt
+  line.
+- Text uses a semibold weight so the small publication fonts read a little
+  heavier.
 - Bar heights are the means of their replicate values. Error bars are computed
   from the replicates according to `error_type`, unless explicit `error`
   values are supplied.
@@ -112,6 +122,8 @@ contains its level.
 - Bar groups are narrower than before, with a fixed empty gap between xticks.
   The figure width grows with the number of xticks instead of compressing the
   bars; only the `figsize` height is used.
+- The y-axis label sits close to the y tick labels, with a small fixed gap, and
+  the tight-cropped output keeps a little extra whitespace to its left.
 - Top and right spines are removed; ticks point outward; grid lines are light
   and horizontal only. Set `grid_spacing` to force a fixed y-tick interval.
 
