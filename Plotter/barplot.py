@@ -39,7 +39,7 @@ from matplotlib.transforms import Bbox
 
 # Paste the path to the config file you want to run here (a file or a folder).
 # Leave empty to use plot_config.py next to this script, or the template.
-CONFIG_PATH = r""
+CONFIG_PATH = r"Z:/Exchange/SMeurant/Enea/Thesis/XP06 mtDNA from Medium/XP06 qPCR Plot.py"
 
 
 # ---------------------------------------------------------------------------
