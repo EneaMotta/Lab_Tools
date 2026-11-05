@@ -38,5 +38,13 @@
     "desc": "Plan cell culture seeding experiments. Design plate layouts, assign cell types, treatments, and harvest times. Supports 6, 12, 24, and 96-well plates with multi-plate projects.",
     "icon": "🥒",
     "file": "qPCR_scripts/culture_plate_planner.py"
+  },
+  {
+    "id": "rt-pcr-mixer",
+    "category": "other",
+    "name": "RT-PCR Mixer",
+    "desc": "Calculate sample, water, 5x iScript, and iScript enzyme volumes from RNA concentrations. Fast numpad/Enter entry, batch totals, and CSV export.",
+    "icon": "🧪",
+    "file": "qPCR_scripts/rt_pcr_mixer.py"
   }
 ]
